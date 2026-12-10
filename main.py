@@ -1,116 +1,107 @@
-"""Bidirectional BFS solver for 64 grid mazes.
+import glob,os,sys
 
-Entry point for make.fun 64-Maze Blitz. Reads one batch of mazes and
-writes the fewest steps from S to E for each, or -1 if unreachable.
-
-Input/output: when the grader mounts /input/<id>.in, read that file and
-write /output/<id>.out. Otherwise (local sample check) read stdin and
-write stdout.
-
-Method: build a flat grid padded with a wall border, so a neighbour
-step never leaves the grid. Search from both ends at once, always
-expanding the smaller frontier, and stop as soon as the two searches
-meet. Each cell is visited at most once per side, and the meeting
-distance is the sum of the two side depths.
-"""
-
-import glob
-import os
-import sys
-
-
-def solve_one(rows, nrows, ncols, table):
-    """Fewest steps S -> E in one maze, or -1."""
-    width = ncols + 2
-    total = (nrows + 2) * width
-    grid = bytearray(total)
-    start = -1
-    goal = -1
-    for ri, row in enumerate(rows):
-        base = (ri + 1) * width + 1
-        grid[base:base + ncols] = row.translate(table)
-        j = row.find(b"S")
-        if j >= 0:
-            start = base + j
-        j = row.find(b"E")
-        if j >= 0:
-            goal = base + j
-    if start < 0 or goal < 0:
-        return -1
-    # mark: 0 unseen, 1 reached from start, 2 reached from goal
-    mark = bytearray(total)
-    mark[start] = 1
-    mark[goal] = 2
-    dist_s = [-1] * total
-    dist_t = [-1] * total
-    dist_s[start] = 0
-    dist_t[goal] = 0
-    front = [start]
-    back = [goal]
-    while front and back:
-        if len(front) <= len(back):
-            nxt = []
-            add = nxt.append
-            for p in front:
-                nd = dist_s[p] + 1
-                for d in (-1, 1, -width, width):
-                    q = p + d
-                    if not grid[q]:
-                        continue
-                    if mark[q] == 2:
-                        return nd + dist_t[q]
-                    if not mark[q]:
-                        mark[q] = 1
-                        dist_s[q] = nd
-                        add(q)
-            front = nxt
+def flat(rows,R,C,tab):
+    tab=bytes(0 if i==35 else 1 for i in range(256))
+    W=C+2;T=(R+2)*W;g=bytearray(T);s=-1;e=-1
+    for i,row in enumerate(rows):
+        b=(i+1)*W+1;g[b:b+C]=row.translate(tab)
+        j=row.find(b'S')
+        if j>=0:s=b+j
+        j=row.find(b'E')
+        if j>=0:e=b+j
+    if s<0 or e<0:return -1
+    mk=bytearray(T);mk[s]=1;mk[e]=2
+    ds=[-1]*T;dt=[-1]*T;ds[s]=0;dt[e]=0
+    f=[s];bk=[e]
+    while f and bk:
+        if len(f)<=len(bk):
+            n=[]
+            for p in f:
+                nd=ds[p]+1
+                for d in (-1,1,-W,W):
+                    q=p+d
+                    if not g[q]:continue
+                    if mk[q]==2:return nd+dt[q]
+                    if not mk[q]:mk[q]=1;ds[q]=nd;n.append(q)
+            f=n
         else:
-            nxt = []
-            add = nxt.append
-            for p in back:
-                nd = dist_t[p] + 1
-                for d in (-1, 1, -width, width):
-                    q = p + d
-                    if not grid[q]:
-                        continue
-                    if mark[q] == 1:
-                        return nd + dist_s[q]
-                    if not mark[q]:
-                        mark[q] = 2
-                        dist_t[q] = nd
-                        add(q)
-            back = nxt
+            n=[]
+            for p in bk:
+                nd=dt[p]+1
+                for d in (-1,1,-W,W):
+                    q=p+d
+                    if not g[q]:continue
+                    if mk[q]==1:return nd+ds[q]
+                    if not mk[q]:mk[q]=2;dt[q]=nd;n.append(q)
+            bk=n
     return -1
 
+def bitb(op,s,e,W,bits):
+    fs=1<<s;ft=1<<e;vs=fs;vt=ft;us=op^vs;ut=op^vt
+    ds=dt=0;Ls=[fs];Lt=[ft];n=0
+    while fs and ft:
+        if fs.bit_count()<=ft.bit_count():
+            nf=((fs<<1)|(fs>>1)|(fs<<W)|(fs>>W))&us
+            ds+=1;n+=1;us^=nf;vs|=nf
+            if nf&ft:return ds+dt
+            if nf&vt:
+                m=nf&vt;k=0
+                for L in Lt:
+                    if m&L:break
+                    k+=1
+                return ds+k
+            fs=nf;Ls.append(nf)
+        else:
+            nf=((ft<<1)|(ft>>1)|(ft<<W)|(ft>>W))&ut
+            dt+=1;n+=1;ut^=nf;vt|=nf
+            if nf&fs:return ds+dt
+            if nf&vs:
+                m=nf&vs;k=0
+                for L in Ls:
+                    if m&L:break
+                    k+=1
+                return dt+k
+            ft=nf;Lt.append(nf)
+        if n==32 and bits>2000 and fs.bit_count()+ft.bit_count()<=6:return None
+    return -1
+
+def solve(rows,R,C,tab):
+    W=C+2;tot=(R+2)*W
+    parts=[b'0'*W]
+    sr=sc=er=ec=-1
+    for ri,row in enumerate(rows):
+        parts.append(b'0'+row.translate(tab)+b'0')
+        j=row.find(b'S')
+        if j>=0:sr,sc=ri,j
+        j=row.find(b'E')
+        if j>=0:er,ec=ri,j
+    parts.append(b'0'*W)
+    op=int(b''.join(parts),2)
+    sb=tot-1-(W+sr*W+1+sc);eb=tot-1-(W+er*W+1+ec)
+    r=bitb(op,sb,eb,W,op.bit_length())
+    return flat(rows,R,C,tab) if r is None else r
 
 def main():
-    inputs = glob.glob("/input/*")
-    if inputs:
-        data = open(inputs[0], "rb").read().splitlines()
-        out_path = "/output/" + os.path.splitext(
-            os.path.basename(inputs[0]))[0] + ".out"
-        os.makedirs("/output", exist_ok=True)
+    idir=os.environ.get('MAKEFUN_INPUT_DIR');odir=os.environ.get('MAKEFUN_OUTPUT_DIR')
+    ins=glob.glob(idir+'/*') if idir else []
+    if not ins:
+        idir='/input';odir='/output';ins=glob.glob('/input/*')
+    if ins:
+        data=open(ins[0],'rb').read().splitlines()
+        out=odir+'/'+os.path.splitext(os.path.basename(ins[0]))[0]+'.out'
+        os.makedirs(odir,exist_ok=True)
     else:
-        data = sys.stdin.buffer.read().splitlines()
-        out_path = None
-    # 1 = open, 0 = wall ('#')
-    table = bytes(0 if j == 35 else 1 for j in range(256))
-    answers = []
-    i = 0
-    total = int(data[i])
-    i += 1
-    for _ in range(total):
-        r, c = map(int, data[i].split())
-        i += 1
-        answers.append(str(solve_one(data[i:i + r], r, c, table)))
-        i += r
-    text = "\n".join(answers) + "\n"
-    if out_path:
-        with open(out_path, "w") as f:
-            f.write(text)
+        data=sys.stdin.buffer.read().splitlines();out=None
+    tab=bytes(48 if i==35 else 49 for i in range(256))
+    t=int(data[0]);i=1;ans=[]
+    for _ in range(t):
+        r,c=map(int,data[i].split());i+=1
+        ans.append(str(solve(data[i:i+r],r,c,tab)));i+=r
+    txt='\n'.join(ans)+'\n'
+    if out:
+        open(out,'w').write(txt)
     else:
-        sys.stdout.write(text)
+        sys.stdout.write(txt)
 
-
-if __name__ == "__main__":
+if __name__=='__main__':
     main()

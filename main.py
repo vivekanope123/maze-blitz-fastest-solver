@@ -1,17 +1,17 @@
-"""Fastest shortest-path solver for 64 grid mazes.
+"""Bidirectional BFS solver for 64 grid mazes.
 
-Reads a batch from /input/<id>.in and writes one answer per maze to
-/output/<id>.out. When /input is absent (local sample check), reads
-standard input and writes to standard output instead.
+Entry point for make.fun 64-Maze Blitz. Reads one batch of mazes and
+writes the fewest steps from S to E for each, or -1 if unreachable.
 
-Algorithm: bidirectional breadth-first search on a flat grid padded
-with walls. The grid is built with bytes.translate (C speed), the
-start and exit are found with bytes.find (C speed), and the search
-expands the smaller frontier first. Expanding from both ends visits
-roughly half the cells a one-sided search visits on open grids, and
-on a pocket maze it stops as soon as the small side is exhausted.
-Each cell is visited at most once from each side. Distance is the
-sum of the two sides' depths when the frontiers meet.
+Input/output: when the grader mounts /input/<id>.in, read that file and
+write /output/<id>.out. Otherwise (local sample check) read stdin and
+write stdout.
+
+Method: build a flat grid padded with a wall border, so a neighbour
+step never leaves the grid. Search from both ends at once, always
+expanding the smaller frontier, and stop as soon as the two searches
+meet. Each cell is visited at most once per side, and the meeting
+distance is the sum of the two side depths.
 """
 
 import glob
@@ -19,15 +19,16 @@ import os
 import sys
 
 
-def solve_maze(rows, r, c, table):
-    """Return the fewest steps from S to E in one maze, or -1."""
-    width = c + 2
-    grid = bytearray((r + 2) * width)
+def solve_one(rows, nrows, ncols, table):
+    """Fewest steps S -> E in one maze, or -1."""
+    width = ncols + 2
+    total = (nrows + 2) * width
+    grid = bytearray(total)
     start = -1
     goal = -1
     for ri, row in enumerate(rows):
         base = (ri + 1) * width + 1
-        grid[base:base + c] = row.translate(table)
+        grid[base:base + ncols] = row.translate(table)
         j = row.find(b"S")
         if j >= 0:
             start = base + j
@@ -36,85 +37,49 @@ def solve_maze(rows, r, c, table):
             goal = base + j
     if start < 0 or goal < 0:
         return -1
-    # visited: 0 = unseen, 1 = reached from S, 2 = reached from E.
-    visited = bytearray(len(grid))
-    visited[start] = 1
-    visited[goal] = 2
-    forward = [start]
-    backward = [goal]
-    dist_forward = 0
-    dist_backward = 0
-    grid_local = grid
-    visited_local = visited
-    while forward and backward:
-        if len(forward) <= len(backward):
-            dist_forward += 1
+    # mark: 0 unseen, 1 reached from start, 2 reached from goal
+    mark = bytearray(total)
+    mark[start] = 1
+    mark[goal] = 2
+    dist_s = [-1] * total
+    dist_t = [-1] * total
+    dist_s[start] = 0
+    dist_t[goal] = 0
+    front = [start]
+    back = [goal]
+    while front and back:
+        if len(front) <= len(back):
             nxt = []
-            append = nxt.append
-            for p in forward:
-                q = p - 1
-                if grid_local[q]:
-                    if visited_local[q] == 2:
-                        return dist_forward + dist_backward
-                    if not visited_local[q]:
-                        visited_local[q] = 1
-                        append(q)
-                q = p + 1
-                if grid_local[q]:
-                    if visited_local[q] == 2:
-                        return dist_forward + dist_backward
-                    if not visited_local[q]:
-                        visited_local[q] = 1
-                        append(q)
-                q = p - width
-                if grid_local[q]:
-                    if visited_local[q] == 2:
-                        return dist_forward + dist_backward
-                    if not visited_local[q]:
-                        visited_local[q] = 1
-                        append(q)
-                q = p + width
-                if grid_local[q]:
-                    if visited_local[q] == 2:
-                        return dist_forward + dist_backward
-                    if not visited_local[q]:
-                        visited_local[q] = 1
-                        append(q)
-            forward = nxt
+            add = nxt.append
+            for p in front:
+                nd = dist_s[p] + 1
+                for d in (-1, 1, -width, width):
+                    q = p + d
+                    if not grid[q]:
+                        continue
+                    if mark[q] == 2:
+                        return nd + dist_t[q]
+                    if not mark[q]:
+                        mark[q] = 1
+                        dist_s[q] = nd
+                        add(q)
+            front = nxt
         else:
-            dist_backward += 1
             nxt = []
-            append = nxt.append
-            for p in backward:
-                q = p - 1
-                if grid_local[q]:
-                    if visited_local[q] == 1:
-                        return dist_forward + dist_backward
-                    if not visited_local[q]:
-                        visited_local[q] = 2
-                        append(q)
-                q = p + 1
-                if grid_local[q]:
-                    if visited_local[q] == 1:
-                        return dist_forward + dist_backward
-                    if not visited_local[q]:
-                        visited_local[q] = 2
-                        append(q)
-                q = p - width
-                if grid_local[q]:
-                    if visited_local[q] == 1:
-                        return dist_forward + dist_backward
-                    if not visited_local[q]:
-                        visited_local[q] = 2
-                        append(q)
-                q = p + width
-                if grid_local[q]:
-                    if visited_local[q] == 1:
-                        return dist_forward + dist_backward
-                    if not visited_local[q]:
-                        visited_local[q] = 2
-                        append(q)
-            backward = nxt
+            add = nxt.append
+            for p in back:
+                nd = dist_t[p] + 1
+                for d in (-1, 1, -width, width):
+                    q = p + d
+                    if not grid[q]:
+                        continue
+                    if mark[q] == 1:
+                        return nd + dist_s[q]
+                    if not mark[q]:
+                        mark[q] = 2
+                        dist_t[q] = nd
+                        add(q)
+            back = nxt
     return -1
 
 
@@ -128,7 +93,8 @@ def main():
     else:
         data = sys.stdin.buffer.read().splitlines()
         out_path = None
-    table = bytes(1 if j != 35 else 0 for j in range(256))
+    # 1 = open, 0 = wall ('#')
+    table = bytes(0 if j == 35 else 1 for j in range(256))
     answers = []
     i = 0
     total = int(data[i])
@@ -136,9 +102,8 @@ def main():
     for _ in range(total):
         r, c = map(int, data[i].split())
         i += 1
-        rows = data[i:i + r]
+        answers.append(str(solve_one(data[i:i + r], r, c, table)))
         i += r
-        answers.append(str(solve_maze(rows, r, c, table)))
     text = "\n".join(answers) + "\n"
     if out_path:
         with open(out_path, "w") as f:

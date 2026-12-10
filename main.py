@@ -1,7 +1,10 @@
 import glob,os,sys
 
+_T01=bytes(0 if i==35 else 1 for i in range(256))
+_T4849=bytes(48 if i==35 else 49 for i in range(256))
+
 def flat(rows,R,C,tab):
-    tab=bytes(0 if i==35 else 1 for i in range(256))
+    tab=_T01
     W=C+2;T=(R+2)*W;g=bytearray(T);s=-1;e=-1
     for i,row in enumerate(rows):
         b=(i+1)*W+1;g[b:b+C]=row.translate(tab)
@@ -38,11 +41,11 @@ def flat(rows,R,C,tab):
 
 def bitb(op,s,e,W,bits):
     fs=1<<s;ft=1<<e;vs=fs;vt=ft;us=op^vs;ut=op^vt
-    ds=dt=0;Ls=[fs];Lt=[ft];n=0
+    ds=dt=0;Ls=[fs];Lt=[ft];n=0;cs=ct=1
     while fs and ft:
-        if fs.bit_count()<=ft.bit_count():
+        if cs<=ct:
             nf=((fs<<1)|(fs>>1)|(fs<<W)|(fs>>W))&us
-            ds+=1;n+=1;us^=nf;vs|=nf
+            ds+=1;n+=1;us^=nf;vs|=nf;cs=nf.bit_count()
             if nf&ft:return ds+dt
             if nf&vt:
                 m=nf&vt;k=0
@@ -53,7 +56,7 @@ def bitb(op,s,e,W,bits):
             fs=nf;Ls.append(nf)
         else:
             nf=((ft<<1)|(ft>>1)|(ft<<W)|(ft>>W))&ut
-            dt+=1;n+=1;ut^=nf;vt|=nf
+            dt+=1;n+=1;ut^=nf;vt|=nf;ct=nf.bit_count()
             if nf&fs:return ds+dt
             if nf&vs:
                 m=nf&vs;k=0
@@ -62,7 +65,7 @@ def bitb(op,s,e,W,bits):
                     k+=1
                 return dt+k
             ft=nf;Lt.append(nf)
-        if n==32 and bits>2000 and fs.bit_count()+ft.bit_count()<=6:return None
+        if n==32 and bits>2000 and cs+ct<=6:return None
     return -1
 
 def solve(rows,R,C,tab):
@@ -92,7 +95,7 @@ def main():
         os.makedirs(odir,exist_ok=True)
     else:
         data=sys.stdin.buffer.read().splitlines();out=None
-    tab=bytes(48 if i==35 else 49 for i in range(256))
+    tab=_T4849
     t=int(data[0]);i=1;ans=[]
     for _ in range(t):
         r,c=map(int,data[i].split());i+=1

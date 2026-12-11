@@ -1,7 +1,11 @@
 import glob,os,sys
 
 _T01=bytes(0 if i==35 else 1 for i in range(256))
-_T4849=bytes(48 if i==35 else 49 for i in range(256))
+# Segment table: open cells (. S E) become '1', everything else -- walls and
+# the newline ending each row -- becomes '0'. A whole maze segment therefore
+# translates in one C call into its bitboard text, and each row's newline
+# doubles as the padding wall column that stops horizontal wrap.
+_TSEG=bytes(49 if i in (46,83,69) else 48 for i in range(256))
 
 def flat(rows,R,C,tab):
     tab=_T01
@@ -40,49 +44,38 @@ def flat(rows,R,C,tab):
     return -1
 
 def bitb(op,s,e,W,bits):
+    # Bidirectional bitboard BFS, expanding the two sides strictly in turn.
+    # Alternation keeps ds/dt within one of each other, so when a fresh
+    # frontier first touches the other side's visited set the meeting cell
+    # is exactly at the other side's current depth (a shallower meeting
+    # would have been caught one expansion earlier) and ds+dt is the exact
+    # distance. That drops the per-step bit_count() side choice and the
+    # retained layer lists the smaller-frontier version needed.
     fs=1<<s;ft=1<<e;vs=fs;vt=ft;us=op^vs;ut=op^vt
-    ds=dt=0;Ls=[fs];Lt=[ft];n=0;cs=ct=1
+    ds=dt=n=0
     while fs and ft:
-        if cs<=ct:
-            nf=((fs<<1)|(fs>>1)|(fs<<W)|(fs>>W))&us
-            ds+=1;n+=1;us^=nf;vs|=nf;cs=nf.bit_count()
-            if nf&ft:return ds+dt
-            if nf&vt:
-                m=nf&vt;k=0
-                for L in Lt:
-                    if m&L:break
-                    k+=1
-                return ds+k
-            fs=nf;Ls.append(nf)
-        else:
-            nf=((ft<<1)|(ft>>1)|(ft<<W)|(ft>>W))&ut
-            dt+=1;n+=1;ut^=nf;vt|=nf;ct=nf.bit_count()
-            if nf&fs:return ds+dt
-            if nf&vs:
-                m=nf&vs;k=0
-                for L in Ls:
-                    if m&L:break
-                    k+=1
-                return dt+k
-            ft=nf;Lt.append(nf)
-        if n==32 and bits>2000 and cs+ct<=6:return None
+        nf=((fs<<1)|(fs>>1)|(fs<<W)|(fs>>W))&us
+        ds+=1;n+=1;us^=nf;vs|=nf
+        if nf&vt:return ds+dt
+        fs=nf
+        if not fs:break
+        nf=((ft<<1)|(ft>>1)|(ft<<W)|(ft>>W))&ut
+        dt+=1;n+=1;ut^=nf;vt|=nf
+        if nf&vs:return dt+ds
+        ft=nf
+        # Corridor maze: frontiers stay tiny while the board is large, so
+        # per-cell flat BFS beats shifting a huge int one cell at a time.
+        if n==64 and bits>2000 and fs.bit_count()+ft.bit_count()<=6:return None
     return -1
 
-def solve(rows,R,C,tab):
-    W=C+2;tot=(R+2)*W
-    parts=[b'0'*W]
-    sr=sc=er=ec=-1
-    for ri,row in enumerate(rows):
-        parts.append(b'0'+row.translate(tab)+b'0')
-        j=row.find(b'S')
-        if j>=0:sr,sc=ri,j
-        j=row.find(b'E')
-        if j>=0:er,ec=ri,j
-    parts.append(b'0'*W)
-    op=int(b''.join(parts),2)
-    sb=tot-1-(W+sr*W+1+sc);eb=tot-1-(W+er*W+1+ec)
+def solve(seg,R,C):
+    # seg is the maze's raw bytes: R rows of C cells, each row LF-terminated,
+    # so the bitboard stride is C+1 and S/E offsets map straight to bits.
+    W=C+1;tot=len(seg)
+    op=int(seg.translate(_TSEG),2)
+    sb=tot-1-seg.find(b'S');eb=tot-1-seg.find(b'E')
     r=bitb(op,sb,eb,W,op.bit_length())
-    return flat(rows,R,C,tab) if r is None else r
+    return flat(seg.splitlines(),R,C,None) if r is None else r
 
 def main():
     idir=os.environ.get('MAKEFUN_INPUT_DIR');odir=os.environ.get('MAKEFUN_OUTPUT_DIR')
@@ -90,16 +83,18 @@ def main():
     if not ins:
         idir='/input';odir='/output';ins=glob.glob('/input/*')
     if ins:
-        data=open(ins[0],'rb').read().splitlines()
+        data=open(ins[0],'rb').read()
         out=odir+'/'+os.path.splitext(os.path.basename(ins[0]))[0]+'.out'
         os.makedirs(odir,exist_ok=True)
     else:
-        data=sys.stdin.buffer.read().splitlines();out=None
-    tab=_T4849
-    t=int(data[0]);i=1;ans=[]
+        data=sys.stdin.buffer.read();out=None
+    # Walk the batch by byte offset instead of splitlines(): each maze is a
+    # header line plus R*(C+1) segment bytes, sliced out in O(1).
+    nl=data.find(b'\n');t=int(data[:nl]);pos=nl+1;ans=[]
     for _ in range(t):
-        r,c=map(int,data[i].split());i+=1
-        ans.append(str(solve(data[i:i+r],r,c,tab)));i+=r
+        nl=data.find(b'\n',pos);r,c=map(int,data[pos:nl].split());pos=nl+1
+        end=pos+r*(c+1)
+        ans.append(str(solve(data[pos:end],r,c)));pos=end
     txt='\n'.join(ans)+'\n'
     if out:
         open(out,'w').write(txt)
